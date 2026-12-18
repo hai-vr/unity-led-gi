@@ -16,13 +16,15 @@ A lightweight approximation of the light that LED panels (surfaces that show vid
 
 The **Samples** tab of the package in the Package Manager has a small scene set up this way (**Basic Stage**).
 
+Objects lit by light probes (avatars, dynamic props) can receive the light without a shader of their own: add **Led Gi Apv Light** next to the stage. It writes the panels' light into the probes of the Adaptive Probe Volume every frame, so the scene needs a baked APV (Uniform voxel layout, and the panels' shadows do not apply to probes). Objects that use `LedGi/Surface` or the sub graphs would get the light twice, so use one or the other.
+
 For a player build, add `Hidden/LedGi/Depth` and `Hidden/LedGi/Fog` to **Project Settings > Graphics > Always Included Shaders**.
 
 ## Contents
 
 | Folder | Contents |
 |---|---|
-| `Runtime/` | `LedGiStage` (panels, volume, shadows, fog), `LedGiBars` (LED bars) and what they use |
+| `Runtime/` | `LedGiStage` (panels, volume, shadows, fog), `LedGiBars` (LED bars), `LedGiApvLight` (light for probe-lit objects) and what they use |
 | `Shaders/` | The compute shader, the receiver functions (`LedGiLighting.hlsl`), the sub graphs for Shader Graph, the sample surface shader and the shaders of the panels and bars |
 | `Editor/` | Inspectors and weight baking (`LedGiBaker`) |
 | `Samples~/` | The Basic Stage sample |

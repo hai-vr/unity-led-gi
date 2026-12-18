@@ -1,0 +1,117 @@
+// Writes "baked probe + LED panel light" into the Adaptive Probe Volume pool textures, so that everything lit by probes
+// (avatars, dynamic props) receives the light of the LED panels with any shader. The light is read from the L1 volume of
+// LedGiStage (_LedGiShR/G/B) at the probe positions. Driven by LedGiApvLight.
+#pragma kernel Apply
+#pragma multi_compile _ PROBE_VOLUMES_L2
+
+#include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+#include "Packages/com.unity.render-pipelines.core/Runtime/Lighting/ProbeVolume/ProbeVolume.hlsl"
+
+// A clean copy of the baked pool (read) and the pool itself (written).
+Texture3D<float4> _Base_L0_L1Rx, _Base_L1G_L1Ry, _Base_L1B_L1Rz;
+RWTexture3D<float4> _Out_L0_L1Rx;
+RWTexture3D<unorm float4> _Out_L1G_L1Ry, _Out_L1B_L1Rz;
+#ifdef PROBE_VOLUMES_L2
+Texture3D<float4> _Base_L2_0, _Base_L2_1, _Base_L2_2, _Base_L2_3;
+RWTexture3D<unorm float4> _Out_L2_0, _Out_L2_1, _Out_L2_2, _Out_L2_3;
+#endif
+
+// The volume of LedGiStage: slots side by side along x.
+Texture3D<float4> _LedShR, _LedShG, _LedShB;
+SamplerState sampler_linear_clamp;
+float4 _LedVolMin;      // xyz (m)
+float4 _LedVolSize;     // xyz (m)
+float4 _LedRes;         // xyz: voxels per axis of one slot, w: number of slots in the atlas
+float4 _LedSlots;       // x: slots 0..x-1 are summed (panels with a shadow map), y: one more slot to sum (-1: none)
+float4 _LedGain;        // x: gain on the amount, y: gain on the direction
+float4 _L1Sign;         // sign of each L1 axis in the pool
+float3 _LatticeMin;
+float _LatticeStep;
+int3 _LatticeCount;
+
+float4 SampleSlot(Texture3D<float4> tex, float3 posWS, float slot)
+{
+    float3 u = (posWS - _LedVolMin.xyz) / _LedVolSize.xyz;
+    // stay inside the voxel centres of the slot
+    float3 t = clamp(u * _LedRes.xyz, 0.5, _LedRes.xyz - 0.5);
+    float3 uvw = float3((slot * _LedRes.x + t.x) / (_LedRes.x * _LedRes.w), t.y / _LedRes.y, t.z / _LedRes.z);
+    return tex.SampleLevel(sampler_linear_clamp, uvw, 0);
+}
+
+float4 SampleLed(Texture3D<float4> tex, float3 posWS)
+{
+    float4 sh = 0;
+    for (int s = 0; s < (int)_LedSlots.x; s++)
+        sh += SampleSlot(tex, posWS, s);
+    if (_LedSlots.y >= 0)
+        sh += SampleSlot(tex, posWS, _LedSlots.y);
+    return sh;
+}
+
+void WriteTexel(int3 loc, float3 amount, float3 l1r, float3 l1g, float3 l1b)
+{
+    APVResources res = FillAPVResources(); // then point it at the clean copy
+    res.L0_L1Rx = _Base_L0_L1Rx;
+    res.L1G_L1Ry = _Base_L1G_L1Ry;
+    res.L1B_L1Rz = _Base_L1B_L1Rz;
+#ifdef PROBE_VOLUMES_L2
+    res.L2_0 = _Base_L2_0;
+    res.L2_1 = _Base_L2_1;
+    res.L2_2 = _Base_L2_2;
+    res.L2_3 = _Base_L2_3;
+#endif
+    APVSample s = LoadAndDecodeAPV(res, loc);
+    s.L0 += amount;
+    s.L1_R += l1r;
+    s.L1_G += l1g;
+    s.L1_B += l1b;
+    s.Encode();
+
+    _Out_L0_L1Rx[loc] = float4(s.L0, s.L1_R.x);
+    _Out_L1G_L1Ry[loc] = float4(s.L1_G, s.L1_R.y);
+    _Out_L1B_L1Rz[loc] = float4(s.L1_B, s.L1_R.z);
+#ifdef PROBE_VOLUMES_L2
+    _Out_L2_0[loc] = s.L2_R;
+    _Out_L2_1[loc] = s.L2_G;
+    _Out_L2_2[loc] = s.L2_B;
+    _Out_L2_3[loc] = float4(s.L2_C, 1);
+#endif
+}
+
+// A lobe is added so that its L1 vector never exceeds its L0 amount, or surfaces facing away would lose their baked light.
+float3 Limit(float3 v, float amount)
+{
+    float len = length(v);
+    return len > amount ? v * (amount / max(len, 1e-6)) : v;
+}
+
+[numthreads(4, 4, 4)]
+void Apply(uint3 id : SV_DispatchThreadID)
+{
+    if (any((int3)id >= _LatticeCount)) return;
+    float3 probeWS = _LatticeMin + id * _LatticeStep;
+    if (any(probeWS < _LedVolMin.xyz) || any(probeWS > _LedVolMin.xyz + _LedVolSize.xyz)) return;
+    float4 r = SampleLed(_LedShR, probeWS);
+    float4 g = SampleLed(_LedShG, probeWS);
+    float4 b = SampleLed(_LedShB, probeWS);
+    float3 amount = float3(r.w, g.w, b.w) * _LedGain.x;
+    if (all(amount <= 1e-5)) return; // nothing reaches this probe: it keeps its baked value
+    // the same normalisation as LedGiEvalL1: r1 = xyz * 0.5, never longer than r0
+    float3 l1r = Limit(r.xyz * 0.5 * _LedGain.y * _L1Sign.xyz, amount.r);
+    float3 l1g = Limit(g.xyz * 0.5 * _LedGain.y * _L1Sign.xyz, amount.g);
+    float3 l1b = Limit(b.xyz * 0.5 * _LedGain.y * _L1Sign.xyz, amount.b);
+
+    APVResources index = FillAPVResources(); // only the index buffers are used for the lookup
+    // A probe on a brick face is stored once per brick: look the point up from the 8 directions around it.
+    for (uint i = 0; i < 8; i++)
+    {
+        float3 nudge = (float3(GetSampleOffset(i)) * 2 - 1) * 0.002;
+        float3 uvw;
+        uint subdiv;
+        if (!TryToGetPoolUVWAndSubdiv(index, probeWS + nudge - _APVWorldOffset, uvw, subdiv)) continue;
+        float3 texel = uvw * _APVPoolDim - 0.5;
+        // a lattice point between the probes of a coarse brick has no texel of its own
+        if (any(abs(texel - round(texel)) > 0.05)) continue;
+        WriteTexel((int3)round(texel), amount, l1r, l1g, l1b);
+    }
+}

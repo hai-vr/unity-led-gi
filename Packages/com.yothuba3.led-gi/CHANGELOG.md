@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- **Light probes.** The new `LedGiApvLight` component adds the light of the stage's panels to the Adaptive Probe Volume at run time, so that objects lit by light probes (avatars, dynamic props) receive it with any shader. A compute shader (`Shaders/LedGiApv.compute`) writes "baked probe + LED light" into the APV pool textures every frame. It needs a baked APV, the Uniform voxel layout, and an APV pool that a compute shader can write (tested with Unity 6000.7). Panel shadows do not apply to it.
 - **Surface Cache GI.** From Unity 6.7 (URP 17.7), `LedGi/Surface` adds the indirect light of Surface Cache GI to the LED light, and has a Meta pass so that Surface Cache GI takes its materials into account. In older Unity versions the shader gives the same picture as before.
 
 ## [0.2.0] - 2026-12-10
