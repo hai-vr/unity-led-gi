@@ -24,8 +24,10 @@ namespace UnityLedGi.EditorTools
             public string Source, Scene, Bundle, Display;
             /// <summary>Components of the source scene that cannot run in Cilbox (compiled demo scripts) and are removed.</summary>
             public string[] Strip = new string[0];
-            /// <summary>Spawn in front of the main camera instead of the fixed point.</summary>
-            public bool SpawnAtCamera;
+            /// <summary>Where the player appears (on the floor, facing +z).</summary>
+            public Vector3 Spawn = new Vector3(0f, 0.2f, -3.5f);
+            /// <summary>Objects that get no collider (decoration: the crowd, the people, the bars).</summary>
+            public string[] NoCollider = new string[0];
             /// <summary>Distance between the probes of the baked APV. The 0.5 m lattice of the stage divides it.</summary>
             public float ProbeSpacing = 0.5f;
         }
@@ -45,7 +47,9 @@ namespace UnityLedGi.EditorTools
             Bundle = "scene-unity-leg-gi-sample-led-gi-arena",
             Display = "Unity LED GI Arena",
             Strip = new[] { "LedGiBars", "LedGiLightMover", "LedGiFlyers" },
-            SpawnAtCamera = true,
+            // on the floor of the arena between the stands and the stage, looking at the LED walls
+            Spawn = new Vector3(0f, 0.2f, -12f),
+            NoCollider = new[] { "Person", "Crowd", "LedBars" },
             ProbeSpacing = 2f,
         };
 
@@ -181,9 +185,9 @@ namespace UnityLedGi.EditorTools
                 // 2. Basis scene
                 var cam = AllObjects(scene).Select(g => g.GetComponent<Camera>()).FirstOrDefault(c => c != null);
                 var spawn = new GameObject("SpawnPoint");
-                spawn.transform.position = Current.SpawnAtCamera && cam != null
-                    ? new Vector3(cam.transform.position.x, 0.2f, cam.transform.position.z)
-                    : new Vector3(0f, 0.2f, -3.5f);
+                spawn.transform.position = Current.Spawn;
+                spawn.transform.rotation = Quaternion.identity;
+                AddColliders(scene, log);
                 var basisHolder = new GameObject("BasisScene");
                 var basisScene = basisHolder.AddComponent(FindType("BasisScene"));
                 var bso = new SerializedObject(basisScene);
@@ -198,6 +202,56 @@ namespace UnityLedGi.EditorTools
                 basisHolder.AddComponent(FindType("CilboxSceneBasis"));
                 log.AppendLine("added BasisScene + CilboxSceneBasis");
 
+                EditorSceneManager.MarkSceneDirty(scene);
+                EditorSceneManager.SaveScene(scene);
+                WriteResult(log.ToString());
+            }
+            catch (Exception e)
+            {
+                WriteResult("EXCEPTION " + e);
+                if (Application.isBatchMode) EditorApplication.Exit(1);
+            }
+        }
+
+        /// <summary>
+        /// The sample scenes have no colliders (the real stage does not need any), so the player would fall through the floor.
+        /// Solid primitives get the collider of their shape; custom meshes and anything in NoCollider are left alone.
+        /// </summary>
+        private static void AddColliders(UnityEngine.SceneManagement.Scene scene, StringBuilder log)
+        {
+            int added = 0, skipped = 0;
+            foreach (var g in AllObjects(scene))
+            {
+                var renderer = g.GetComponent<MeshRenderer>();
+                var filter = g.GetComponent<MeshFilter>();
+                if (renderer == null || filter == null || filter.sharedMesh == null || g.GetComponent<Collider>() != null) continue;
+                if (Current.NoCollider.Any(n => g.name.StartsWith(n)) || g.name.StartsWith("LED")) { skipped++; continue; }
+                switch (filter.sharedMesh.name)
+                {
+                    case "Cube": g.AddComponent<BoxCollider>(); break;
+                    case "Sphere": g.AddComponent<SphereCollider>(); break;
+                    case "Capsule": g.AddComponent<CapsuleCollider>(); break;
+                    case "Cylinder": g.AddComponent<CapsuleCollider>(); break;
+                    default: log.AppendLine("no collider for " + g.name + " (mesh " + filter.sharedMesh.name + ")"); skipped++; continue;
+                }
+                added++;
+            }
+            log.AppendLine("colliders added: " + added + ", skipped: " + skipped);
+        }
+
+        /// <summary>
+        /// Applies the spawn and the colliders to a scene that was converted (and baked) before, without copying the sample again,
+        /// so that the baked lighting is kept. -executeMethod UnityLedGi.EditorTools.UnityLedGiConvert.PatchWorld [-ledTarget arena]
+        /// </summary>
+        public static void PatchWorld()
+        {
+            try
+            {
+                var scene = EditorSceneManager.OpenScene(BasisScenePath, OpenSceneMode.Single);
+                var log = new StringBuilder();
+                var spawn = AllObjects(scene).FirstOrDefault(g => g.name == "SpawnPoint") ?? throw new Exception("No SpawnPoint");
+                spawn.transform.SetPositionAndRotation(Current.Spawn, Quaternion.identity);
+                AddColliders(scene, log);
                 EditorSceneManager.MarkSceneDirty(scene);
                 EditorSceneManager.SaveScene(scene);
                 WriteResult(log.ToString());
