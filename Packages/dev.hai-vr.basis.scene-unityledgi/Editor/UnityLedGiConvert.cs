@@ -18,11 +18,51 @@ namespace UnityLedGi.EditorTools
     /// </summary>
     public static class UnityLedGiConvert
     {
+        /// <summary>One sample scene to make a Basis world from. Chosen with -ledTarget (basic: the Basic Stage sample, default; arena: the Arena demo).</summary>
+        public sealed class Target
+        {
+            public string Source, Scene, Bundle, Display;
+            /// <summary>Components of the source scene that cannot run in Cilbox (compiled demo scripts) and are removed.</summary>
+            public string[] Strip = new string[0];
+            /// <summary>Spawn in front of the main camera instead of the fixed point.</summary>
+            public bool SpawnAtCamera;
+            /// <summary>Distance between the probes of the baked APV. The 0.5 m lattice of the stage divides it.</summary>
+            public float ProbeSpacing = 0.5f;
+        }
+
         public const string Dir = "Packages/dev.hai-vr.basis.scene-unityledgi/Content/BasicStage";
-        public const string SourceScene = Dir + "/LedGiBasicStage.unity";
-        public const string BasisScenePath = Dir + "/UnityLedGi.unity";
-        public const string BundleName = "scene-unity-led-gi";
-        public const string DisplayName = "Unity LED GI";
+        public static readonly Target BasicStage = new Target
+        {
+            Source = Dir + "/LedGiBasicStage.unity",
+            Scene = Dir + "/UnityLedGi.unity",
+            Bundle = "scene-unity-led-gi",
+            Display = "Unity LED GI",
+        };
+        public static readonly Target Arena = new Target
+        {
+            Source = "Assets/_LedGi/Demo/Scenes/LedGiArena.unity",
+            Scene = "Packages/dev.hai-vr.basis.scene-unityledgi/Content/Arena/UnityLedGiArena.unity",
+            Bundle = "scene-unity-leg-gi-sample-led-gi-arena",
+            Display = "Unity LED GI Arena",
+            Strip = new[] { "LedGiBars", "LedGiLightMover", "LedGiFlyers" },
+            SpawnAtCamera = true,
+            ProbeSpacing = 2f,
+        };
+
+        public static Target Current
+        {
+            get
+            {
+                var args = Environment.GetCommandLineArgs();
+                var i = Array.IndexOf(args, "-ledTarget");
+                return i >= 0 && i + 1 < args.Length && args[i + 1] == "arena" ? Arena : BasicStage;
+            }
+        }
+
+        public static string SourceScene => Current.Source;
+        public static string BasisScenePath => Current.Scene;
+        public static string BundleName => Current.Bundle;
+        public static string DisplayName => Current.Display;
         public const string ComputePath = "Packages/com.yothuba3.led-gi/Shaders/LedGi.compute";
         public const string ApvComputePath = "Packages/dev.hai-vr.basis.scene-unityledgi/Scripts/LedGiApv.compute";
 
@@ -54,8 +94,9 @@ namespace UnityLedGi.EditorTools
         {
             try
             {
+                Directory.CreateDirectory(Path.GetDirectoryName(BasisScenePath));
                 if (AssetDatabase.LoadAssetAtPath<SceneAsset>(BasisScenePath) != null) AssetDatabase.DeleteAsset(BasisScenePath);
-                if (!AssetDatabase.CopyAsset(SourceScene, BasisScenePath)) throw new Exception("Could not copy the Basic Stage scene");
+                if (!AssetDatabase.CopyAsset(SourceScene, BasisScenePath)) throw new Exception("Could not copy " + SourceScene);
                 var scene = EditorSceneManager.OpenScene(BasisScenePath, OpenSceneMode.Single);
                 var log = new StringBuilder();
 
@@ -114,6 +155,22 @@ namespace UnityLedGi.EditorTools
                     if (p.FindPropertyRelative("curved").boolValue) log.AppendLine("WARNING: panel " + i + " is curved; the Cilbox stage treats it as flat");
                     log.AppendLine($"panel {i}: {(renderer != null ? renderer.name : "(none)")} kind {kind} prop {prop} st {cs.sts[i]}");
                 }
+                foreach (var name in Current.Strip)
+                {
+                    var type = AppDomain.CurrentDomain.GetAssemblies().SelectMany(a => { try { return a.GetTypes(); } catch { return Type.EmptyTypes; } }).FirstOrDefault(t => t.Name == name);
+                    if (type == null) continue;
+                    foreach (var component in UnityEngine.Object.FindObjectsByType(type, FindObjectsInactive.Include))
+                    {
+                        log.AppendLine("removed " + name + " from " + ((Component)component).gameObject.name);
+                        UnityEngine.Object.DestroyImmediate(component);
+                    }
+                }
+                // scripts of the source project that are not in this one (the demo scripts) leave missing components behind
+                foreach (var g in AllObjects(scene))
+                {
+                    int removed = GameObjectUtility.RemoveMonoBehavioursWithMissingScript(g);
+                    if (removed > 0) log.AppendLine("removed " + removed + " missing script(s) from " + g.name);
+                }
                 var stageObject = stage.gameObject;
                 UnityEngine.Object.DestroyImmediate(stage);
                 // the fog and the other stage components that the real stage used are not carried over
@@ -124,7 +181,9 @@ namespace UnityLedGi.EditorTools
                 // 2. Basis scene
                 var cam = AllObjects(scene).Select(g => g.GetComponent<Camera>()).FirstOrDefault(c => c != null);
                 var spawn = new GameObject("SpawnPoint");
-                spawn.transform.position = new Vector3(0f, 0.2f, -3.5f);
+                spawn.transform.position = Current.SpawnAtCamera && cam != null
+                    ? new Vector3(cam.transform.position.x, 0.2f, cam.transform.position.z)
+                    : new Vector3(0f, 0.2f, -3.5f);
                 var basisHolder = new GameObject("BasisScene");
                 var basisScene = basisHolder.AddComponent(FindType("BasisScene"));
                 var bso = new SerializedObject(basisScene);

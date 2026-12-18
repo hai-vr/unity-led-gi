@@ -78,7 +78,7 @@ namespace UnityLedGi.EditorTools
             typeof(ProbeVolumeBakingSet).GetMethod("SetDefaults", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.Invoke(set, null);
             AssetDatabase.CreateAsset(set, BakingSetPath);
             var so = new SerializedObject(set);
-            so.FindProperty("minDistanceBetweenProbes").floatValue = 0.5f; // the LED lattice step is 0.5 m and must divide every probe spacing
+            so.FindProperty("minDistanceBetweenProbes").floatValue = UnityLedGiConvert.Current.ProbeSpacing; // the LED lattice step is 0.5 m and must divide every probe spacing
             so.FindProperty("settings.dilationSettings.enableDilation").boolValue = true;
             so.FindProperty("settings.virtualOffsetSettings.useVirtualOffset").boolValue = true;
             so.ApplyModifiedPropertiesWithoutUndo();
