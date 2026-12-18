@@ -24,6 +24,7 @@ namespace UnityLedGi.EditorTools
         public const string BundleName = "scene-unity-led-gi";
         public const string DisplayName = "Unity LED GI";
         public const string ComputePath = "Packages/com.yothuba3.led-gi/Shaders/LedGi.compute";
+        public const string ApvComputePath = "Packages/dev.hai-vr.basis.scene-unityledgi/Scripts/LedGiApv.compute";
 
         private static string ResultPath()
         {
@@ -69,6 +70,7 @@ namespace UnityLedGi.EditorTools
                 var go = new GameObject("LedGiCilboxStage");
                 var cs = go.AddComponent<LedGiCilboxStage>();
                 cs.compute = compute;
+                cs.apvCompute = AssetDatabase.LoadAssetAtPath<ComputeShader>(ApvComputePath);
                 cs.volumeMin = Find(so, "volumeMin").vector3Value;
                 cs.volumeSize = Find(so, "volumeSize").vector3Value;
                 var res = Find(so, "volumeResolution").vector3IntValue;

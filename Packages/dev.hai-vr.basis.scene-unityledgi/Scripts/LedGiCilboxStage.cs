@@ -80,6 +80,23 @@ namespace LedGiCilbox
         private Vector4[] updatePlanes;
         private bool announced;
 
+        // ---- APV: the panels' light into the Adaptive Probe Volume (apv-video-light) ----
+        public ComputeShader apvCompute;
+        public float apvGain = 1f;
+        public float apvDirectionGain = 1f;
+        public Vector3 apvL1Sign = new Vector3(1f, 1f, 1f);
+        public float apvDebugConstant = 0f;
+        private const int ApvSettleFrames = 120;
+        private const int ApvGroup = 4;
+        private const float ApvStep = 0.5f;
+        private RenderTexture[] apvBase;
+        private Texture apvSnapshotOf;
+        private int apvCopied;
+        private int apvStable;
+        private bool apvReported;
+        private GraphicsBuffer apvCounters;
+        private int apvWrites;
+
         private void Update()
         {
             if (compute == null || renderers == null || renderers.Length == 0) return;
@@ -91,10 +108,13 @@ namespace LedGiCilbox
             frame++;
             if (animate != 0) patternTime += Time.deltaTime;
             Frame();
+            ApvUpdate();
         }
 
         private void OnDestroy()
         {
+            if (apvBase != null) ApvRelease();
+            if (apvCounters != null) { apvCounters.Release(); apvCounters = null; }
             ReleaseAll();
         }
 
@@ -223,6 +243,130 @@ namespace LedGiCilbox
             Destroy(rt);
         }
 
+
+        private void ApvUpdate()
+        {
+            if (apvCompute == null) return;
+            Texture l0 = Shader.GetGlobalTexture("_APVResL0_L1Rx");
+            if (l0 == null || l0.width <= 8) return;
+            if (apvBase != null && l0 != apvSnapshotOf) ApvRelease();
+            if (apvBase == null)
+            {
+                apvStable++;
+                if (apvStable < ApvSettleFrames) return;
+                Texture l2 = Shader.GetGlobalTexture("_APVResL2_0");
+                apvBase = new RenderTexture[l2 != null && l2.width == l0.width ? 7 : 3];
+                apvSnapshotOf = l0;
+                apvCopied = 0;
+            }
+            if (apvCopied < apvBase.Length)
+            {
+                // one texture per frame (Basis limits the compute threads a world script may dispatch per frame)
+                ApvSnapshot(apvCopied, (RenderTexture)l0);
+                apvCopied++;
+                return;
+            }
+            ApvWrite();
+        }
+
+        private string[] ApvNames()
+        {
+            string[] names = new string[7];
+            names[0] = "L0_L1Rx";
+            names[1] = "L1G_L1Ry";
+            names[2] = "L1B_L1Rz";
+            names[3] = "L2_0";
+            names[4] = "L2_1";
+            names[5] = "L2_2";
+            names[6] = "L2_3";
+            return names;
+        }
+
+        private Texture[] ApvPool()
+        {
+            string[] names = ApvNames();
+            Texture[] pool = new Texture[7];
+            for (int i = 0; i < 7; i++) pool[i] = Shader.GetGlobalTexture("_APVRes" + names[i]);
+            return pool;
+        }
+
+        private void ApvSnapshot(int i, RenderTexture size)
+        {
+            Texture[] pool = ApvPool();
+            apvBase[i] = new RenderTexture((RenderTexture)pool[i]);
+            apvBase[i].enableRandomWrite = true;
+            apvBase[i].Create();
+            string kernelName = i == 0 ? "CopyFloat" : "CopyUnorm";
+            int kernel = apvCompute.FindKernel(kernelName);
+            apvCompute.SetTexture(kernel, "_CopyFrom", pool[i]);
+            apvCompute.SetTexture(kernel, i == 0 ? "_CopyToFloat" : "_CopyToUnorm", apvBase[i]);
+            int[] texels = new int[3];
+            texels[0] = size.width;
+            texels[1] = size.height;
+            texels[2] = size.volumeDepth;
+            apvCompute.SetInts("_CopySize", texels);
+            apvCompute.Dispatch(kernel, (size.width + ApvGroup - 1) / ApvGroup, (size.height + ApvGroup - 1) / ApvGroup,
+                (size.volumeDepth + ApvGroup - 1) / ApvGroup);
+        }
+
+        private void ApvRelease()
+        {
+            for (int i = 0; i < apvBase.Length; i++)
+            {
+                if (apvBase[i] == null) continue;
+                apvBase[i].Release();
+                Destroy(apvBase[i]);
+            }
+            apvBase = null;
+            apvStable = 0;
+        }
+
+        private void ApvWrite()
+        {
+            int kernel = apvCompute.FindKernel("Apply");
+            if (apvBase.Length == 7) apvCompute.EnableKeyword("PROBE_VOLUMES_L2");
+            else apvCompute.DisableKeyword("PROBE_VOLUMES_L2");
+            Texture[] pool = ApvPool();
+            string[] names = ApvNames();
+            for (int i = 0; i < apvBase.Length; i++)
+            {
+                apvCompute.SetTexture(kernel, "_Base_" + names[i], apvBase[i]);
+                apvCompute.SetTexture(kernel, "_Out_" + names[i], pool[i]);
+            }
+            apvCompute.SetTexture(kernel, "_LedShR", shR);
+            apvCompute.SetTexture(kernel, "_LedShG", shG);
+            apvCompute.SetTexture(kernel, "_LedShB", shB);
+            apvCompute.SetVector("_LedVolMin", new Vector4(volumeMin.x, volumeMin.y, volumeMin.z, 0f));
+            apvCompute.SetVector("_LedVolSize", new Vector4(volumeSize.x, volumeSize.y, volumeSize.z, 0f));
+            apvCompute.SetVector("_LedRes", new Vector4(resX, resY, resZ, 2f));
+            apvCompute.SetVector("_LedGain", new Vector4(apvGain, apvDirectionGain, 1f, 0f)); // slot 1: in front of the panels
+            apvCompute.SetVector("_L1Sign", new Vector4(apvL1Sign.x, apvL1Sign.y, apvL1Sign.z, apvDebugConstant));
+            int nx = Mathf.CeilToInt(volumeSize.x / ApvStep) + 1;
+            int ny = Mathf.CeilToInt(volumeSize.y / ApvStep) + 1;
+            int nz = Mathf.CeilToInt(volumeSize.z / ApvStep) + 1;
+            apvCompute.SetVector("_LatticeMin", new Vector4(volumeMin.x, volumeMin.y, volumeMin.z, 0f));
+            apvCompute.SetFloat("_LatticeStep", ApvStep);
+            if (apvCounters == null) apvCounters = new GraphicsBuffer(GraphicsBuffer.Target.Structured, 4, 4);
+            apvCompute.SetBuffer(kernel, "_Counters", apvCounters);
+            int[] count = new int[3];
+            count[0] = nx;
+            count[1] = ny;
+            count[2] = nz;
+            apvCompute.SetInts("_LatticeCount", count);
+            apvCompute.Dispatch(kernel, (nx + ApvGroup - 1) / ApvGroup, (ny + ApvGroup - 1) / ApvGroup, (nz + ApvGroup - 1) / ApvGroup);
+            apvWrites++;
+            if (apvWrites == 30)
+            {
+                uint[] counts = new uint[4];
+                apvCounters.GetData(counts);
+                Debug.Log("[LedGiCilboxStage/APV] lattice points " + counts[0] + ", cells found " + counts[1] + ", on a probe " + counts[2]);
+            }
+            if (!apvReported)
+            {
+                apvReported = true;
+                Debug.Log("[LedGiCilboxStage/APV] writing probes, lattice " + nx + "x" + ny + "x" + nz);
+            }
+        }
 
         // ---------------------------------------------------------------- globals
 

@@ -1,0 +1,8 @@
+{
+    "name": "UnityLedGi.Glim.Editor",
+    "references": [ "UnityLedGi.Editor", "LedGiCilbox.Scripts", "com.z3y.glim.editor", "com.z3y.glim.runtime", "Unity.RenderPipelines.Core.Runtime" ],
+    "includePlatforms": [ "Editor" ],
+    "autoReferenced": true,
+    "defineConstraints": [ "UNITYLEDGI_HAS_GLIM" ],
+    "versionDefines": [ { "name": "io.github.z3y.glim", "expression": "0.15.0", "define": "UNITYLEDGI_HAS_GLIM" } ]
+}
