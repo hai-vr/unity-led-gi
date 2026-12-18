@@ -1,0 +1,9 @@
+{
+  "name": "dev.hai-vr.basis.scene-unityledgi",
+  "version": "0.1.0",
+  "displayName": "Unity LED GI (Basis scene)",
+  "description": "The Basic Stage sample of Yothuba3/unity-led-gi as a Basis world: LED panel GI running in Cilbox, plus an APV compute shader that applies the LED light to probe-lit objects.",
+  "unity": "6000.7",
+  "dependencies": {},
+  "author": { "name": "Haï~" }
+}

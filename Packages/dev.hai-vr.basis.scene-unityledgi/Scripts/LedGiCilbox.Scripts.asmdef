@@ -1,0 +1,20 @@
+{
+	"name": "LedGiCilbox.Scripts",
+	"rootNamespace": "LedGiCilbox",
+	"references": [
+		"Cilbox",
+		"Basis Framework",
+		"BasisSDK",
+		"BasisShims",
+		"BasisCommon"
+	],
+	"includePlatforms": [],
+	"excludePlatforms": [],
+	"allowUnsafeCode": false,
+	"overrideReferences": false,
+	"precompiledReferences": [],
+	"autoReferenced": true,
+	"defineConstraints": [],
+	"versionDefines": [],
+	"noEngineReferences": false
+}
